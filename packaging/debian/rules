@@ -28,6 +28,8 @@ override_dh_auto_install:
 		debian/bluecross/usr/lib/systemd/user/bluecross-server.service
 	install -D -m 644 systemd/bluecross-client.service \
 		debian/bluecross/usr/lib/systemd/user/bluecross-client.service
+	install -D -m 644 systemd/bluecross-rd.service \
+		debian/bluecross/usr/lib/systemd/user/bluecross-rd.service
 
 override_dh_auto_test:
 	# Skip tests during package build

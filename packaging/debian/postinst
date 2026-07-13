@@ -12,7 +12,7 @@ restart_running_user_services() {
         user=$(id -nu "$uid" 2>/dev/null) || continue
         runuser -u "$user" -- env XDG_RUNTIME_DIR="$rundir" \
             systemctl --user daemon-reload >/dev/null 2>&1 || true
-        for svc in bluecross-server.service bluecross-client.service; do
+        for svc in bluecross-server.service bluecross-client.service bluecross-rd.service; do
             runuser -u "$user" -- env XDG_RUNTIME_DIR="$rundir" \
                 systemctl --user try-restart "$svc" >/dev/null 2>&1 || true
         done

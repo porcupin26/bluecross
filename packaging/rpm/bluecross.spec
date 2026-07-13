@@ -1,5 +1,5 @@
 Name:           bluecross
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Share keyboard, mouse and clipboard across Wayland computers
 
@@ -57,6 +57,8 @@ install -D -m 644 systemd/bluecross-server.service \
     %{buildroot}/usr/lib/systemd/user/bluecross-server.service
 install -D -m 644 systemd/bluecross-client.service \
     %{buildroot}/usr/lib/systemd/user/bluecross-client.service
+install -D -m 644 systemd/bluecross-rd.service \
+    %{buildroot}/usr/lib/systemd/user/bluecross-rd.service
 
 # Install documentation
 install -D -m 644 README.md %{buildroot}%{_docdir}/%{name}/README.md
@@ -75,7 +77,7 @@ if [ "$1" -ge 2 ]; then
             user=$(id -nu "$uid" 2>/dev/null) || continue
             runuser -u "$user" -- env XDG_RUNTIME_DIR="$rundir" \
                 systemctl --user daemon-reload >/dev/null 2>&1 || :
-            for svc in bluecross-server.service bluecross-client.service; do
+            for svc in bluecross-server.service bluecross-client.service bluecross-rd.service; do
                 runuser -u "$user" -- env XDG_RUNTIME_DIR="$rundir" \
                     systemctl --user try-restart "$svc" >/dev/null 2>&1 || :
             done
@@ -119,8 +121,13 @@ udevadm control --reload-rules || :
 /usr/lib/udev/rules.d/99-bluecross-uinput.rules
 /usr/lib/systemd/user/bluecross-server.service
 /usr/lib/systemd/user/bluecross-client.service
+/usr/lib/systemd/user/bluecross-rd.service
 %{_datadir}/%{name}/
 
 %changelog
+* Sun Jul 13 2026 Porcupin <porcupin26@proton.me> - 0.2.0-1
+- Remote desktop mode: rd-server streams a Wayland screen (wlr-screencopy)
+  to a native rd-client viewer window over the encrypted transport
+
 * Tue Jun 17 2026 Porcupin <porcupin26@proton.me> - 0.1.0-1
 - Wayland-only release with encrypted, PSK-authenticated transport

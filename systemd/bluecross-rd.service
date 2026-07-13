@@ -1,0 +1,22 @@
+[Unit]
+Description=BlueCross Remote Desktop Server - Wayland screen sharing
+Documentation=https://github.com/porcupin26/bluecross
+After=network.target graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bluecross rd-server -f -c %h/.config/bluecross/bluecross.json
+Restart=always
+RestartSec=3
+
+# Wayland-only. Screen capture REQUIRES access to the compositor, so the user
+# session manager must export WAYLAND_DISPLAY and XDG_RUNTIME_DIR into user
+# services; if the service cannot connect, import them explicitly:
+#   systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR
+# On a headless machine, point it at your headless compositor's display, e.g.:
+#   Environment=WAYLAND_DISPLAY=wayland-1
+Environment=PATH=/usr/local/bin:/usr/bin
+
+[Install]
+WantedBy=graphical-session.target

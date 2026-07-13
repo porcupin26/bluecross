@@ -9,6 +9,7 @@ mod daemon;
 mod input_capture;
 mod input_inject;
 mod protocol;
+mod rd;
 mod screen;
 mod secure;
 mod server;
@@ -45,6 +46,27 @@ enum Commands {
         /// Run in foreground (don't daemonize)
         #[arg(short, long)]
         foreground: bool,
+        /// Enable debug logging
+        #[arg(short, long)]
+        debug: bool,
+    },
+    /// Run the remote desktop server (shares this machine's Wayland screen)
+    RdServer {
+        /// Path to config file
+        #[arg(short, long, default_value = "bluecross.json")]
+        config: String,
+        /// Run in foreground (don't daemonize)
+        #[arg(short, long)]
+        foreground: bool,
+        /// Enable debug logging
+        #[arg(short, long)]
+        debug: bool,
+    },
+    /// Open a remote desktop viewer window (always runs in foreground)
+    RdClient {
+        /// Path to config file
+        #[arg(short, long, default_value = "bluecross.json")]
+        config: String,
         /// Enable debug logging
         #[arg(short, long)]
         debug: bool,
@@ -108,6 +130,12 @@ fn main() -> anyhow::Result<()> {
                     foreground,
                     debug,
                 } => client::run(&config, foreground, debug),
+                Commands::RdServer {
+                    config,
+                    foreground,
+                    debug,
+                } => rd::server::run(&config, foreground, debug),
+                Commands::RdClient { config, debug } => rd::viewer::run(&config, debug),
                 Commands::Ctl { action, args } => daemon::handle_ctl(&action, &args),
             }
         }

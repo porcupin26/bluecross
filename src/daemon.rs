@@ -282,8 +282,8 @@ pub fn handle_ctl(command: &str, args: &[String]) -> anyhow::Result<()> {
 
 fn cmd_start(args: &[String]) -> anyhow::Result<()> {
     let component = args.first().map(|s| s.as_str()).unwrap_or("server");
-    if component != "server" && component != "client" {
-        anyhow::bail!("Component must be 'server' or 'client'");
+    if component != "server" && component != "client" && component != "rd-server" {
+        anyhow::bail!("Component must be 'server', 'client' or 'rd-server'");
     }
 
     if is_running(component) {
@@ -366,7 +366,7 @@ fn cmd_status(args: &[String]) -> anyhow::Result<()> {
     let component = args.first().map(|s| s.as_str()).unwrap_or("all");
 
     let components: Vec<&str> = if component == "all" {
-        vec!["server", "client"]
+        vec!["server", "client", "rd-server"]
     } else {
         vec![component]
     };

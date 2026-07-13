@@ -1,3 +1,13 @@
+bluecross (0.2.0-1) unstable; urgency=medium
+
+  * New remote desktop mode: `bluecross rd-server` streams a Wayland screen
+    (wlr-screencopy) to a native `bluecross rd-client` viewer window.
+  * Damage-tracked, zstd-compressed, ack-gated frame streaming over the
+    existing encrypted (Noise/PSK) transport.
+  * Absolute-pointer uinput injection for click-where-you-see control.
+
+ -- Porcupin <porcupin26@proton.me>  Sun, 13 Jul 2026 00:00:00 +0000
+
 bluecross (0.1.0-1) unstable; urgency=medium
 
   * Wayland-only release.

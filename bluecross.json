@@ -16,5 +16,21 @@
     "name": "laptop",
     "clipboard_sharing": true,
     "psk": "CHANGE-ME-shared-secret-min-16-chars"
+  },
+  "rd_server": {
+    "host": "0.0.0.0",
+    "port": 12346,
+    "output": "",
+    "max_fps": 60,
+    "compression": 3,
+    "clipboard_sharing": true,
+    "psk": "CHANGE-ME-shared-secret-min-16-chars"
+  },
+  "rd_client": {
+    "server_host": "192.168.1.113",
+    "server_port": 12346,
+    "fullscreen": false,
+    "clipboard_sharing": true,
+    "psk": "CHANGE-ME-shared-secret-min-16-chars"
   }
 }

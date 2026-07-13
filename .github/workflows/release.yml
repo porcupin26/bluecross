@@ -103,8 +103,9 @@ jobs:
         run: |
           VERSION=${{ needs.version.outputs.version }}
           cp -r packaging/debian debian
-          sed -i "s/0.1.0-1/${VERSION}-1/g" debian/changelog
-          sed -i "s/unstable/${{ matrix.codename }}/g" debian/changelog
+          # Rewrite only the topmost changelog entry (version + distribution).
+          sed -i "1s/([^)]*)/(${VERSION}-1)/" debian/changelog
+          sed -i "1s/unstable/${{ matrix.codename }}/" debian/changelog
           chmod +x debian/rules debian/postinst debian/postrm
       - name: Build DEB package
         run: |

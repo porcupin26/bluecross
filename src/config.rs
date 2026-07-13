@@ -57,12 +57,40 @@ pub struct ClientConfig {
     pub psk: String,
 }
 
+/// Remote-desktop host: shares this machine's Wayland screen and accepts input.
+#[derive(Debug, Clone)]
+pub struct RdServerConfig {
+    pub host: String,
+    pub port: u16,
+    /// Wayland output name to capture (e.g. "DP-1"); empty = first output.
+    pub output: String,
+    pub max_fps: u32,
+    /// zstd compression level for frame tiles (1..=19).
+    pub compression: i32,
+    pub clipboard_sharing: bool,
+    pub psk: String,
+}
+
+/// Remote-desktop viewer: connects to an rd server and shows its screen.
+#[derive(Debug, Clone)]
+pub struct RdClientConfig {
+    pub server_host: String,
+    pub server_port: u16,
+    pub fullscreen: bool,
+    pub clipboard_sharing: bool,
+    pub psk: String,
+}
+
 #[derive(Deserialize, Default)]
 struct RawConfig {
     #[serde(default)]
     server: Option<RawServerConfig>,
     #[serde(default)]
     client: Option<RawClientConfig>,
+    #[serde(default)]
+    rd_server: Option<RawRdServerConfig>,
+    #[serde(default)]
+    rd_client: Option<RawRdClientConfig>,
 }
 
 #[derive(Deserialize, Default)]
@@ -103,6 +131,38 @@ struct RawClientConfig {
     psk: String,
 }
 
+#[derive(Deserialize, Default)]
+struct RawRdServerConfig {
+    #[serde(default = "default_host")]
+    host: String,
+    #[serde(default = "default_rd_port")]
+    port: u16,
+    #[serde(default)]
+    output: String,
+    #[serde(default = "default_max_fps")]
+    max_fps: u32,
+    #[serde(default = "default_compression")]
+    compression: i32,
+    #[serde(default = "default_true")]
+    clipboard_sharing: bool,
+    #[serde(default)]
+    psk: String,
+}
+
+#[derive(Deserialize, Default)]
+struct RawRdClientConfig {
+    #[serde(default = "default_localhost")]
+    server_host: String,
+    #[serde(default = "default_rd_port")]
+    server_port: u16,
+    #[serde(default)]
+    fullscreen: bool,
+    #[serde(default = "default_true")]
+    clipboard_sharing: bool,
+    #[serde(default)]
+    psk: String,
+}
+
 // Bind to loopback by default: this is a network input tool and must not be
 // exposed on all interfaces unless the operator explicitly opts in.
 fn default_host() -> String {
@@ -113,6 +173,15 @@ fn default_localhost() -> String {
 }
 fn default_port() -> u16 {
     12345
+}
+fn default_rd_port() -> u16 {
+    12346
+}
+fn default_max_fps() -> u32 {
+    60
+}
+fn default_compression() -> i32 {
+    3
 }
 fn default_edge_threshold() -> i32 {
     5
@@ -199,6 +268,44 @@ pub fn load_server_config(path: &str) -> anyhow::Result<ServerConfig> {
         clipboard_sharing: s.clipboard_sharing,
         psk: s.psk.trim().to_string(),
         clients,
+    })
+}
+
+pub fn load_rd_server_config(path: &str) -> anyhow::Result<RdServerConfig> {
+    let s = load_raw(path)?.rd_server.unwrap_or_default();
+    validate_psk(&s.psk)?;
+    if !(1..=19).contains(&s.compression) {
+        anyhow::bail!(
+            "rd_server.compression must be between 1 and 19 (got {})",
+            s.compression
+        );
+    }
+    if s.max_fps == 0 || s.max_fps > 240 {
+        anyhow::bail!(
+            "rd_server.max_fps must be between 1 and 240 (got {})",
+            s.max_fps
+        );
+    }
+    Ok(RdServerConfig {
+        host: s.host,
+        port: s.port,
+        output: s.output,
+        max_fps: s.max_fps,
+        compression: s.compression,
+        clipboard_sharing: s.clipboard_sharing,
+        psk: s.psk.trim().to_string(),
+    })
+}
+
+pub fn load_rd_client_config(path: &str) -> anyhow::Result<RdClientConfig> {
+    let c = load_raw(path)?.rd_client.unwrap_or_default();
+    validate_psk(&c.psk)?;
+    Ok(RdClientConfig {
+        server_host: c.server_host,
+        server_port: c.server_port,
+        fullscreen: c.fullscreen,
+        clipboard_sharing: c.clipboard_sharing,
+        psk: c.psk.trim().to_string(),
     })
 }
 

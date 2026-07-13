@@ -10,9 +10,13 @@ transit and a peer cannot connect or inject input without the shared secret.
 ## Features
 
 - Single keyboard/mouse shared across machines, with edge-of-screen switching
-- Encrypted, PSK-authenticated transport (no plaintext keystrokes on the wire)
+- **Remote desktop mode**: view and control another machine's Wayland screen in
+  a window (`rd-server` / `rd-client`), including headless servers
+- Encrypted, PSK-authenticated transport (no plaintext keystrokes, clipboard or
+  pixels on the wire)
 - Clipboard sharing via `wl-clipboard`
 - Low-latency input forwarding over the kernel evdev/uinput interfaces
+- Damage-tracked, zstd-compressed screen streaming (no video codec needed)
 - Single static binary, systemd user services, `.deb` / `.rpm` packages
 
 ## Platform support
@@ -21,6 +25,13 @@ BlueCross is **Linux + Wayland only**. It relies on Linux kernel interfaces
 (`evdev` for capture, `EVIOCGRAB` for grabbing, `uinput` for injection) and on
 `wl-clipboard` for the clipboard. **X11 is not supported**, and **Windows/macOS
 are not supported** — those would require entirely different input backends.
+
+Remote desktop screen capture uses the `wlr-screencopy` protocol, so the
+**rd-server needs a wlroots-family compositor** (Sway, Hyprland, labwc, cage,
+Wayfire, river, ...) or any other compositor implementing
+`zwlr_screencopy_manager_v1` v3. **GNOME/Mutter does not implement it** and
+cannot host an rd-server (the KVM server/client modes and the `rd-client`
+viewer work everywhere).
 
 ## Requirements
 
@@ -61,8 +72,8 @@ sudo cp target/release/bluecross /usr/local/bin/
 ## Configuration
 
 Create `~/.config/bluecross/bluecross.json`. The **same machine's file** can hold
-both a `server` and a `client` section; `bluecross server` reads the former and
-`bluecross client` the latter.
+any combination of the four sections; each subcommand reads only its own
+(`bluecross server` → `server`, `bluecross rd-server` → `rd_server`, etc.).
 
 ```json
 {
@@ -82,6 +93,16 @@ both a `server` and a `client` section; `bluecross server` reads the former and
     "server_port": 12345,
     "name": "laptop",
     "clipboard_sharing": true,
+    "psk": "REPLACE-with-a-long-random-shared-secret"
+  },
+  "rd_server": {
+    "host": "0.0.0.0",
+    "port": 12346,
+    "psk": "REPLACE-with-a-long-random-shared-secret"
+  },
+  "rd_client": {
+    "server_host": "192.168.1.100",
+    "server_port": 12346,
     "psk": "REPLACE-with-a-long-random-shared-secret"
   }
 }
@@ -119,14 +140,30 @@ clipboard data is exchanged.
 - `clipboard_sharing` — default `true`
 - `psk` — shared secret (**required**, must match the server)
 
+**rd_server** (remote desktop host — the machine whose screen is shared)
+- `host` — address to bind, defaults to `127.0.0.1` (same warning as `server.host`)
+- `port` — TCP port (default `12346`)
+- `output` — Wayland output name to capture (e.g. `"DP-1"`); empty = first output
+- `max_fps` — capture rate cap (default `60`)
+- `compression` — zstd level 1–19 for frame tiles (default `3`; higher = smaller
+  frames, more CPU)
+- `clipboard_sharing` — default `true`
+- `psk` — shared secret (**required**)
+
+**rd_client** (viewer)
+- `server_host`, `server_port` — where the rd-server listens (default port `12346`)
+- `fullscreen` — open the viewer fullscreen (default `false`)
+- `clipboard_sharing` — default `true`
+- `psk` — shared secret (**required**, must match the rd-server)
+
 Screen size auto-detection tries, in order: GNOME/Mutter (D-Bus), wlroots
 (`wlr-randr`), and KDE Plasma (`kscreen-doctor`). Set the dimensions explicitly
 if detection fails.
 
 ## Permissions
 
-Input capture (server) and injection (client) need device access. Add your user
-to the `input` group, then log out and back in:
+Input capture (server) and injection (client, rd-server) need device access.
+Add your user to the `input` group, then log out and back in:
 
 ```bash
 sudo usermod -aG input $USER
@@ -153,13 +190,51 @@ bluecross client -f      # on each secondary machine
 Move the mouse to a configured edge to switch control to a client. To return,
 push the mouse against the opposite edge on the client and hold for ~300 ms.
 
+### Remote desktop
+
+On the machine to be controlled (needs a wlroots-family compositor — see
+[Platform support](#platform-support)):
+
+```bash
+bluecross rd-server -f
+```
+
+On your desk machine (any Wayland compositor):
+
+```bash
+bluecross rd-client
+```
+
+A window opens showing the remote screen; keyboard and mouse inside the window
+are forwarded. The remote cursor is composited into the stream and the local
+cursor is hidden over the window, so you always see exactly where you are
+clicking. Closing the window disconnects; one viewer can be connected at a time.
+
+How it streams: the compositor reports damaged screen regions, only those tiles
+are sent (zstd-compressed), and the next frame is captured only after the viewer
+acknowledged the previous one — so latency stays flat and an idle screen sends
+no traffic. Desktop work is smooth on a LAN; full-screen video playback is not
+the target use case.
+
+**Headless servers:** the rd-server captures a compositor, not hardware, so a
+machine with no display works fine — start a headless compositor and point
+BlueCross at it:
+
+```bash
+WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway &
+WAYLAND_DISPLAY=wayland-1 bluecross rd-server -f
+```
+
+(`cage` or `labwc` work the same way. Configure the virtual output size with
+your compositor's usual output settings.)
+
 ### As a systemd user service (recommended)
 
 The packages install user units to `/usr/lib/systemd/user/`:
 
 ```bash
 systemctl --user daemon-reload
-systemctl --user enable --now bluecross-server   # or bluecross-client
+systemctl --user enable --now bluecross-server   # or bluecross-client / bluecross-rd
 journalctl --user -u bluecross-server -f
 ```
 
@@ -170,7 +245,7 @@ without an interactive login: `sudo loginctl enable-linger $USER`.
 ### Control utility (daemon mode without systemd)
 
 ```bash
-bluecross ctl start server      # start as a background daemon
+bluecross ctl start server      # start as a background daemon (also: rd-server)
 bluecross ctl status
 bluecross ctl logs server -f
 bluecross ctl stop server
@@ -200,3 +275,11 @@ logged out/in; for the client, confirm the `/dev/uinput` udev rule is active.
 set to `true`. BlueCross is Wayland-only — there is no X11 clipboard fallback.
 
 **Laggy movement:** check network latency between the machines.
+
+**rd-server: "does not support zwlr_screencopy_manager_v1":** your compositor
+does not implement wlr-screencopy (GNOME/Mutter does not). Host the rd-server on
+a wlroots-family compositor; the viewer side runs anywhere.
+
+**rd-client window shows nothing:** the first frame only arrives after the
+secure handshake; a wrong `psk` fails silently on the viewer side — check
+`bluecross ctl logs rd-server` on the host.

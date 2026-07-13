@@ -1,5 +1,8 @@
 use evdev::uinput::VirtualDeviceBuilder;
-use evdev::{AttributeSet, EventType, InputEvent, Key, RelativeAxisType};
+use evdev::{
+    AbsInfo, AbsoluteAxisType, AttributeSet, EventType, InputEvent, Key, RelativeAxisType,
+    UinputAbsSetup,
+};
 
 pub struct InputInjector {
     keyboard: Option<evdev::uinput::VirtualDevice>,
@@ -133,5 +136,112 @@ impl InputInjector {
     pub fn close(&mut self) {
         self.keyboard = None;
         self.mouse = None;
+    }
+}
+
+/// Range of the virtual absolute pointer axes; `PointerAbs` messages carry
+/// coordinates pre-normalized to this range.
+pub const ABS_RANGE: i32 = 65535;
+
+/// Injector for the remote-desktop server: a virtual keyboard plus an
+/// absolute-positioning pointer (QEMU-tablet style: ABS_X/ABS_Y + buttons +
+/// wheel). Absolute positioning lets the viewer click exactly where it sees
+/// the cursor, and libinput maps such tablet-like devices natively on every
+/// Wayland compositor.
+pub struct RdInjector {
+    keyboard: evdev::uinput::VirtualDevice,
+    pointer: evdev::uinput::VirtualDevice,
+}
+
+impl RdInjector {
+    pub fn setup() -> anyhow::Result<Self> {
+        let mut keys = AttributeSet::<Key>::new();
+        for code in 0..0x2ff_u16 {
+            let key = Key::new(code);
+            if key == Key::BTN_LEFT
+                || key == Key::BTN_RIGHT
+                || key == Key::BTN_MIDDLE
+                || key == Key::BTN_SIDE
+                || key == Key::BTN_EXTRA
+            {
+                continue;
+            }
+            keys.insert(key);
+        }
+        let keyboard = VirtualDeviceBuilder::new()?
+            .name("BlueCross RD Keyboard")
+            .with_keys(&keys)?
+            .build()?;
+        log::info!("Virtual RD keyboard created");
+
+        let mut buttons = AttributeSet::<Key>::new();
+        buttons.insert(Key::BTN_LEFT);
+        buttons.insert(Key::BTN_RIGHT);
+        buttons.insert(Key::BTN_MIDDLE);
+        buttons.insert(Key::BTN_SIDE);
+        buttons.insert(Key::BTN_EXTRA);
+
+        let mut rel_axes = AttributeSet::<RelativeAxisType>::new();
+        rel_axes.insert(RelativeAxisType::REL_WHEEL);
+        rel_axes.insert(RelativeAxisType::REL_HWHEEL);
+
+        let abs = AbsInfo::new(ABS_RANGE / 2, 0, ABS_RANGE, 0, 0, 0);
+        let pointer = VirtualDeviceBuilder::new()?
+            .name("BlueCross RD Pointer")
+            .with_keys(&buttons)?
+            .with_relative_axes(&rel_axes)?
+            .with_absolute_axis(&UinputAbsSetup::new(AbsoluteAxisType::ABS_X, abs))?
+            .with_absolute_axis(&UinputAbsSetup::new(AbsoluteAxisType::ABS_Y, abs))?
+            .build()?;
+        log::info!("Virtual RD absolute pointer created");
+
+        Ok(Self { keyboard, pointer })
+    }
+
+    pub fn inject_key(&mut self, code: u16, value: i32) {
+        let events = [
+            InputEvent::new(EventType::KEY, code, value),
+            InputEvent::new(EventType::SYNCHRONIZATION, 0, 0),
+        ];
+        let _ = self.keyboard.emit(&events);
+    }
+
+    pub fn inject_pointer_abs(&mut self, x: u16, y: u16) {
+        let events = [
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_X.0, x as i32),
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_Y.0, y as i32),
+            InputEvent::new(EventType::SYNCHRONIZATION, 0, 0),
+        ];
+        let _ = self.pointer.emit(&events);
+    }
+
+    pub fn inject_button(&mut self, button: u16, value: i32) {
+        let events = [
+            InputEvent::new(EventType::KEY, button, value),
+            InputEvent::new(EventType::SYNCHRONIZATION, 0, 0),
+        ];
+        let _ = self.pointer.emit(&events);
+    }
+
+    pub fn inject_scroll(&mut self, dx: i32, dy: i32) {
+        let mut events = Vec::with_capacity(3);
+        if dy != 0 {
+            events.push(InputEvent::new(
+                EventType::RELATIVE,
+                RelativeAxisType::REL_WHEEL.0,
+                dy,
+            ));
+        }
+        if dx != 0 {
+            events.push(InputEvent::new(
+                EventType::RELATIVE,
+                RelativeAxisType::REL_HWHEEL.0,
+                dx,
+            ));
+        }
+        if !events.is_empty() {
+            events.push(InputEvent::new(EventType::SYNCHRONIZATION, 0, 0));
+            let _ = self.pointer.emit(&events);
+        }
     }
 }

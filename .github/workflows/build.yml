@@ -53,6 +53,8 @@ jobs:
           ./target/release/bluecross --help
           ./target/release/bluecross server --help
           ./target/release/bluecross client --help
+          ./target/release/bluecross rd-server --help
+          ./target/release/bluecross rd-client --help
 
   build-deb:
     name: Test DEB build (${{ matrix.codename }})

@@ -10,6 +10,7 @@ from source, copy them into place first:
 mkdir -p ~/.config/systemd/user
 cp bluecross-server.service ~/.config/systemd/user/   # server machine
 cp bluecross-client.service ~/.config/systemd/user/   # client machine
+cp bluecross-rd.service ~/.config/systemd/user/       # remote desktop host
 ```
 
 ## Enable
@@ -25,7 +26,13 @@ systemctl --user enable --now bluecross-server
 
 # Client machine:
 systemctl --user enable --now bluecross-client
+
+# Remote desktop host (machine whose screen is shared):
+systemctl --user enable --now bluecross-rd
 ```
+
+There is no unit for `rd-client`: the viewer is an interactive window, run it
+directly with `bluecross rd-client`.
 
 ## Managing the service
 

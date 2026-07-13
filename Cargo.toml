@@ -1,6 +1,6 @@
 [package]
 name = "bluecross"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 description = "Share keyboard, mouse and clipboard across Linux/Wayland computers over the network"
 license = "MIT"
@@ -22,6 +22,13 @@ sha2 = "0.10"
 socket2 = { version = "0.5", features = ["all"] }
 # Screen-size detection output parsing
 regex = "1"
+# Remote desktop: Wayland screen capture and viewer window (pure-Rust wayland
+# backend, keeps the static musl build) plus the wlr-screencopy protocol.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Remote desktop: frame tile compression
+zstd = "0.13"
 
 [profile.release]
 opt-level = 3
