@@ -132,7 +132,8 @@ jobs:
         run: |
           source "$HOME/.cargo/env"
           rpmdev-setuptree
-          VERSION=0.1.0
+          # The source tarball name must match the spec's Version field.
+          VERSION=$(sed -n 's/^Version:[[:space:]]*//p' packaging/rpm/bluecross.spec)
           mkdir -p ${PACKAGE_NAME}-${VERSION}
           cp -r src Cargo.toml Cargo.lock README.md bluecross.json \
             systemd packaging ${PACKAGE_NAME}-${VERSION}/
