@@ -86,7 +86,7 @@ jobs:
       - name: Install build dependencies
         run: |
           apt-get update
-          apt-get install -y build-essential curl debhelper devscripts fakeroot git ca-certificates
+          apt-get install -y build-essential curl debhelper devscripts fakeroot git ca-certificates libpipewire-0.3-dev libclang-dev clang pkg-config
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
         run: |
@@ -133,7 +133,7 @@ jobs:
       image: fedora:${{ matrix.version_id }}
     steps:
       - name: Install tools
-        run: dnf install -y git rpm-build rpmdevtools gcc util-linux
+        run: dnf install -y git rpm-build rpmdevtools gcc util-linux pipewire-devel clang-devel pkgconf-pkg-config
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
         run: |

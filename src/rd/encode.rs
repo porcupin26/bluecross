@@ -210,6 +210,50 @@ pub fn apply_tile(frame: &mut [u8], width: u32, height: u32, rect: &Rect, raw: &
     }
 }
 
+/// Bounding box of differing pixels between two equally-sized frames, or
+/// `None` when identical. Used by capture backends that receive pushed frames
+/// without compositor damage information (portal/PipeWire): row-level slice
+/// compares find the vertical span, then only the changed rows are scanned
+/// per-pixel for the horizontal span.
+#[cfg_attr(not(feature = "portal-capture"), allow(dead_code))]
+pub fn diff_bbox(prev: &[u8], cur: &[u8], width: u32, height: u32) -> Option<Rect> {
+    debug_assert_eq!(prev.len(), cur.len());
+    let row_bytes = width as usize * BPP;
+    fn row(buf: &[u8], y: usize, row_bytes: usize) -> &[u8] {
+        &buf[y * row_bytes..(y + 1) * row_bytes]
+    }
+
+    let top = (0..height as usize).find(|&y| row(prev, y, row_bytes) != row(cur, y, row_bytes))?;
+    let bottom = (top..height as usize)
+        .rev()
+        .find(|&y| row(prev, y, row_bytes) != row(cur, y, row_bytes))
+        .unwrap_or(top);
+
+    let mut left = width as usize;
+    let mut right = 0usize;
+    for y in top..=bottom {
+        let (p, c) = (row(prev, y, row_bytes), row(cur, y, row_bytes));
+        if let Some(x) = (0..left).find(|&x| p[x * BPP..(x + 1) * BPP] != c[x * BPP..(x + 1) * BPP])
+        {
+            left = x;
+        }
+        if let Some(x) = (right.max(1)..width as usize)
+            .rev()
+            .find(|&x| p[x * BPP..(x + 1) * BPP] != c[x * BPP..(x + 1) * BPP])
+        {
+            right = right.max(x);
+        }
+    }
+    // The row compares guarantee at least one differing pixel in the span.
+    let right = right.max(left);
+    Some(Rect {
+        x: left as u32,
+        y: top as u32,
+        w: (right - left + 1) as u32,
+        h: (bottom - top + 1) as u32,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,6 +298,42 @@ mod tests {
         assert!(tile.len() < frame.len() / 10);
         let (_, raw) = decode_tile(&tile).unwrap();
         assert_eq!(raw, frame);
+    }
+
+    #[test]
+    fn diff_bbox_finds_changed_region() {
+        let (w, h) = (32u32, 16u32);
+        let a = test_frame(w, h);
+        let mut b = a.clone();
+        assert_eq!(diff_bbox(&a, &b, w, h), None);
+
+        // Change two pixels: (3,2) and (20,9) — bbox spans both.
+        for (x, y) in [(3usize, 2usize), (20, 9)] {
+            let off = (y * w as usize + x) * BPP;
+            b[off] ^= 0xff;
+        }
+        assert_eq!(
+            diff_bbox(&a, &b, w, h),
+            Some(Rect {
+                x: 3,
+                y: 2,
+                w: 18,
+                h: 8
+            })
+        );
+
+        // Single changed pixel at the origin.
+        let mut c = a.clone();
+        c[0] ^= 0xff;
+        assert_eq!(
+            diff_bbox(&a, &c, w, h),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1
+            })
+        );
     }
 
     #[test]

@@ -429,6 +429,28 @@ impl Capturer {
     }
 }
 
+/// Quick probe: does the compositor we can reach offer wlr-screencopy >= v3?
+/// Used for automatic backend selection; failures (no Wayland at all) are
+/// reported as unavailable.
+pub fn wlr_available() -> bool {
+    let Ok(conn) = Connection::connect_to_env() else {
+        return false;
+    };
+    let mut queue = conn.new_event_queue();
+    let qh = queue.handle();
+    conn.display().get_registry(&qh, ());
+    let mut state = CapState {
+        shm: None,
+        manager: None,
+        outputs: Vec::new(),
+        pending: PendingFrame::default(),
+    };
+    if queue.roundtrip(&mut state).is_err() {
+        return false;
+    }
+    matches!(state.manager, Some((_, v)) if v >= 3)
+}
+
 /// Entry point for the capture thread. Blocks on `cmd_rx`; sends captured
 /// frames into `frame_tx`. Returns when the command channel closes or on a
 /// fatal Wayland error.

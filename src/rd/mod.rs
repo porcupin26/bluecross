@@ -7,5 +7,7 @@
 
 pub mod capture;
 pub mod encode;
+#[cfg(feature = "portal-capture")]
+pub mod portal;
 pub mod server;
 pub mod viewer;

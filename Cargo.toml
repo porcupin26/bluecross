@@ -1,6 +1,6 @@
 [package]
 name = "bluecross"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "Share keyboard, mouse and clipboard across Linux/Wayland computers over the network"
 license = "MIT"
@@ -29,6 +29,15 @@ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstab
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # Remote desktop: frame tile compression
 zstd = "0.13"
+# Optional GNOME capture backend: xdg-desktop-portal ScreenCast + PipeWire.
+# Links libpipewire (C), so this feature is only enabled in dynamic builds
+# (.deb/.rpm) — never in the static musl binary.
+zbus = { version = "5", optional = true }
+pipewire = { version = "0.10", optional = true }
+
+[features]
+default = []
+portal-capture = ["dep:zbus", "dep:pipewire"]
 
 [profile.release]
 opt-level = 3

@@ -195,17 +195,60 @@ pub fn run(config_path: &str, foreground: bool, debug: bool) -> anyhow::Result<(
     result
 }
 
+/// Resolve the configured backend name to a concrete one, probing for
+/// wlr-screencopy in "auto" mode.
+fn resolve_backend(configured: &str) -> anyhow::Result<&'static str> {
+    let portal_built = cfg!(feature = "portal-capture");
+    match configured {
+        "wlr" => Ok("wlr"),
+        "portal" if portal_built => Ok("portal"),
+        "portal" => anyhow::bail!(
+            "backend 'portal' requested but this binary was built without the \
+             portal-capture feature (the static binary is wlr-only; use the .deb/.rpm)"
+        ),
+        _ => {
+            if capture::wlr_available() {
+                Ok("wlr")
+            } else if portal_built {
+                log::info!("wlr-screencopy not available; falling back to the portal backend");
+                Ok("portal")
+            } else {
+                anyhow::bail!(
+                    "compositor does not support zwlr_screencopy_manager_v1 v3 and this \
+                     binary was built without the portal-capture feature. On GNOME install \
+                     the .deb/.rpm build; otherwise use a wlroots-family compositor"
+                )
+            }
+        }
+    }
+}
+
 async fn run_async(config: RdServerConfig) -> anyhow::Result<()> {
     let mut injector = RdInjector::setup()?;
 
-    // Capture thread owns the Wayland connection; commands are ack-gated
+    let backend = resolve_backend(&config.backend)?;
+
+    // Capture thread owns the compositor connection; commands are ack-gated
     // frame requests, results come back as raw frames.
     let (cmd_tx, cmd_rx) = std_mpsc::channel::<CaptureCmd>();
     let (frame_tx, mut frame_rx) = mpsc::channel::<CapturedFrame>(2);
     let output = config.output.clone();
     let max_fps = config.max_fps;
     let capture_thread = std::thread::spawn(move || {
-        if let Err(e) = capture::run_capture(output, max_fps, cmd_rx, frame_tx) {
+        let result = match backend {
+            #[cfg(feature = "portal-capture")]
+            "portal" => {
+                if !output.is_empty() {
+                    log::warn!(
+                        "rd_server.output is ignored by the portal backend; the captured \
+                         source is chosen in the portal dialog (remembered via restore token)"
+                    );
+                }
+                crate::rd::portal::run_capture(max_fps, cmd_rx, frame_tx)
+            }
+            _ => capture::run_capture(output, max_fps, cmd_rx, frame_tx),
+        };
+        if let Err(e) = result {
             log::error!("Screen capture failed: {:#}", e);
         }
     });
@@ -246,7 +289,8 @@ async fn run_async(config: RdServerConfig) -> anyhow::Result<()> {
         );
     }
     log::info!(
-        "Capture: output '{}', max {} fps, zstd level {}",
+        "Capture: backend {}, output '{}', max {} fps, zstd level {}",
+        backend,
         if config.output.is_empty() {
             "<first>"
         } else {

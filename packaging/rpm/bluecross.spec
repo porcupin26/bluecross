@@ -1,5 +1,5 @@
 Name:           bluecross
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
 Summary:        Share keyboard, mouse and clipboard across Wayland computers
 
@@ -8,6 +8,10 @@ URL:            https://github.com/porcupin26/bluecross
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  gcc
+# portal-capture feature (GNOME screen capture: portal + PipeWire)
+BuildRequires:  pipewire-devel
+BuildRequires:  clang-devel
+BuildRequires:  pkgconf-pkg-config
 
 Recommends:     wl-clipboard
 
@@ -30,7 +34,8 @@ Features include:
 
 %build
 source "$HOME/.cargo/env" 2>/dev/null || true
-cargo build --release
+# portal-capture: GNOME screen capture backend (portal + PipeWire).
+cargo build --release --features portal-capture
 
 %install
 # Install binary
@@ -125,6 +130,10 @@ udevadm control --reload-rules || :
 %{_datadir}/%{name}/
 
 %changelog
+* Mon Jul 14 2026 Porcupin <porcupin26@proton.me> - 0.3.0-1
+- Portal capture backend (xdg-desktop-portal ScreenCast + PipeWire) so GNOME
+  can host an rd-server; auto-selected, with one-time remembered consent
+
 * Sun Jul 13 2026 Porcupin <porcupin26@proton.me> - 0.2.0-1
 - Remote desktop mode: rd-server streams a Wayland screen (wlr-screencopy)
   to a native rd-client viewer window over the encrypted transport

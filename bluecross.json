@@ -20,6 +20,7 @@
   "rd_server": {
     "host": "0.0.0.0",
     "port": 12346,
+    "backend": "auto",
     "output": "",
     "max_fps": 60,
     "compression": 3,

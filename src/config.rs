@@ -63,7 +63,11 @@ pub struct RdServerConfig {
     pub host: String,
     pub port: u16,
     /// Wayland output name to capture (e.g. "DP-1"); empty = first output.
+    /// Only used by the wlr backend; the portal backend captures the source
+    /// picked in the (one-time) portal dialog.
     pub output: String,
+    /// Capture backend: "auto" (wlr if available, else portal), "wlr", "portal".
+    pub backend: String,
     pub max_fps: u32,
     /// zstd compression level for frame tiles (1..=19).
     pub compression: i32,
@@ -139,6 +143,8 @@ struct RawRdServerConfig {
     port: u16,
     #[serde(default)]
     output: String,
+    #[serde(default = "default_backend")]
+    backend: String,
     #[serde(default = "default_max_fps")]
     max_fps: u32,
     #[serde(default = "default_compression")]
@@ -182,6 +188,9 @@ fn default_max_fps() -> u32 {
 }
 fn default_compression() -> i32 {
     3
+}
+fn default_backend() -> String {
+    "auto".to_string()
 }
 fn default_edge_threshold() -> i32 {
     5
@@ -286,10 +295,17 @@ pub fn load_rd_server_config(path: &str) -> anyhow::Result<RdServerConfig> {
             s.max_fps
         );
     }
+    if !["auto", "wlr", "portal"].contains(&s.backend.as_str()) {
+        anyhow::bail!(
+            "rd_server.backend must be 'auto', 'wlr' or 'portal' (got '{}')",
+            s.backend
+        );
+    }
     Ok(RdServerConfig {
         host: s.host,
         port: s.port,
         output: s.output,
+        backend: s.backend,
         max_fps: s.max_fps,
         compression: s.compression,
         clipboard_sharing: s.clipboard_sharing,

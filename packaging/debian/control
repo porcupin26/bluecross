@@ -2,7 +2,11 @@ Source: bluecross
 Section: utils
 Priority: optional
 Maintainer: Porcupin <porcupin26@proton.me>
-Build-Depends: debhelper-compat (= 13)
+Build-Depends: debhelper-compat (= 13),
+               libpipewire-0.3-dev,
+               libclang-dev,
+               clang,
+               pkg-config
 Standards-Version: 4.6.2
 Homepage: https://github.com/porcupin26/bluecross
 Rules-Requires-Root: no

@@ -1,3 +1,15 @@
+bluecross (0.3.0-1) unstable; urgency=medium
+
+  * Remote desktop: new portal capture backend (xdg-desktop-portal ScreenCast
+    + PipeWire) so GNOME/Mutter can host an rd-server, not just wlroots.
+  * rd_server "backend" option (auto/wlr/portal); auto-detects wlr-screencopy
+    and falls back to the portal backend.
+  * One-time portal consent, remembered via a persisted restore token.
+  * Package builds enable the portal-capture feature; the static binary stays
+    wlr-only.
+
+ -- Porcupin <porcupin26@proton.me>  Mon, 14 Jul 2026 00:00:00 +0000
+
 bluecross (0.2.0-1) unstable; urgency=medium
 
   * New remote desktop mode: `bluecross rd-server` streams a Wayland screen

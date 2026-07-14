@@ -26,12 +26,18 @@ BlueCross is **Linux + Wayland only**. It relies on Linux kernel interfaces
 `wl-clipboard` for the clipboard. **X11 is not supported**, and **Windows/macOS
 are not supported** — those would require entirely different input backends.
 
-Remote desktop screen capture uses the `wlr-screencopy` protocol, so the
-**rd-server needs a wlroots-family compositor** (Sway, Hyprland, labwc, cage,
-Wayfire, river, ...) or any other compositor implementing
-`zwlr_screencopy_manager_v1` v3. **GNOME/Mutter does not implement it** and
-cannot host an rd-server (the KVM server/client modes and the `rd-client`
-viewer work everywhere).
+Remote desktop screen capture has two backends, selected automatically:
+
+- **wlr** — the `wlr-screencopy` protocol, for wlroots-family compositors
+  (Sway, Hyprland, labwc, cage, Wayfire, river, ...). Built into every binary,
+  including the portable static one.
+- **portal** — `xdg-desktop-portal` ScreenCast over PipeWire, for **GNOME** and
+  any other compositor without wlr-screencopy. Only in the `.deb`/`.rpm`
+  packages (it links `libpipewire`); the **static binary does not include it**.
+
+So a stock **Ubuntu/GNOME (Wayland)** desktop *can* host an rd-server — install
+the `.deb`/`.rpm`, not the static binary. The KVM server/client modes and the
+`rd-client` viewer work on every Wayland compositor regardless of backend.
 
 ## Requirements
 
@@ -42,6 +48,8 @@ viewer work everywhere).
   sudo dnf install wl-clipboard      # Fedora
   ```
 - Your user in the `input` group (see [Permissions](#permissions))
+- For hosting an rd-server on **GNOME**: a running `xdg-desktop-portal` with a
+  ScreenCast backend and PipeWire (both present by default on GNOME desktops)
 
 ## Installation
 
@@ -143,7 +151,11 @@ clipboard data is exchanged.
 **rd_server** (remote desktop host — the machine whose screen is shared)
 - `host` — address to bind, defaults to `127.0.0.1` (same warning as `server.host`)
 - `port` — TCP port (default `12346`)
-- `output` — Wayland output name to capture (e.g. `"DP-1"`); empty = first output
+- `backend` — capture backend: `auto` (default; wlr if available, else portal),
+  `wlr`, or `portal`. `portal` requires a package build (not the static binary)
+- `output` — Wayland output name to capture (e.g. `"DP-1"`); empty = first
+  output. Used by the **wlr** backend only; the portal backend captures the
+  source picked in the (one-time) portal dialog
 - `max_fps` — capture rate cap (default `60`)
 - `compression` — zstd level 1–19 for frame tiles (default `3`; higher = smaller
   frames, more CPU)
@@ -192,12 +204,18 @@ push the mouse against the opposite edge on the client and hold for ~300 ms.
 
 ### Remote desktop
 
-On the machine to be controlled (needs a wlroots-family compositor — see
-[Platform support](#platform-support)):
+On the machine to be controlled:
 
 ```bash
 bluecross rd-server -f
 ```
+
+On a wlroots compositor this uses the wlr backend directly. On **GNOME**, it
+uses the portal backend: the first start shows the system's screen-sharing
+consent dialog once — approve it (choosing "remember"/persist). BlueCross saves
+the returned token under `~/.local/state/bluecross/`, so every later start,
+including the systemd service, runs without a prompt. (The portal backend needs
+the `.deb`/`.rpm` build, not the static binary.)
 
 On your desk machine (any Wayland compositor):
 
@@ -276,9 +294,15 @@ set to `true`. BlueCross is Wayland-only — there is no X11 clipboard fallback.
 
 **Laggy movement:** check network latency between the machines.
 
-**rd-server: "does not support zwlr_screencopy_manager_v1":** your compositor
-does not implement wlr-screencopy (GNOME/Mutter does not). Host the rd-server on
-a wlroots-family compositor; the viewer side runs anywhere.
+**rd-server: "compositor does not support zwlr_screencopy_manager_v1 ... built
+without the portal-capture feature":** you are running the static binary on
+GNOME (or another non-wlroots compositor). Install the `.deb`/`.rpm` package,
+which includes the portal backend, or set `"backend": "portal"` explicitly.
+
+**rd-server on GNOME never captures / dialog reappears every start:** approve
+the screen-sharing dialog and pick the persist/"remember" option so a restore
+token is issued. If it keeps prompting, delete
+`~/.local/state/bluecross/portal-restore-token` and approve once more.
 
 **rd-client window shows nothing:** the first frame only arrives after the
 secure handshake; a wrong `psk` fails silently on the viewer side — check
