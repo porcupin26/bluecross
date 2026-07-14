@@ -34,8 +34,15 @@ Features include:
 
 %build
 source "$HOME/.cargo/env" 2>/dev/null || true
-# portal-capture: GNOME screen capture backend (portal + PipeWire).
-cargo build --release --features portal-capture
+# portal-capture (GNOME backend) needs libpipewire >= 0.3.65; enable it only
+# when the system PipeWire is new enough, else build wlr-only.
+if pkg-config --atleast-version=0.3.65 libpipewire-0.3; then
+    echo "Building with portal-capture (libpipewire $(pkg-config --modversion libpipewire-0.3))"
+    cargo build --release --features portal-capture
+else
+    echo "libpipewire too old for portal-capture; building wlr-only"
+    cargo build --release
+fi
 
 %install
 # Install binary

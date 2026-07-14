@@ -6,9 +6,17 @@ export DH_VERBOSE = 1
 	dh $@
 
 override_dh_auto_build:
-	# portal-capture: GNOME screen capture backend (portal + PipeWire).
-	# Only in dynamic package builds; the static binary stays wlr-only.
-	cargo build --release --features portal-capture
+	# portal-capture (GNOME backend) needs libpipewire >= 0.3.65 (the libspa
+	# crate references SPA symbols absent in older releases, e.g. Ubuntu 22.04's
+	# 0.3.48). Enable it only when the system PipeWire is new enough; otherwise
+	# fall back to a wlr-only build.
+	if pkg-config --atleast-version=0.3.65 libpipewire-0.3; then \
+		echo "Building with portal-capture (libpipewire $$(pkg-config --modversion libpipewire-0.3))"; \
+		cargo build --release --features portal-capture; \
+	else \
+		echo "libpipewire too old for portal-capture; building wlr-only"; \
+		cargo build --release; \
+	fi
 
 override_dh_auto_install:
 	# Install binary
