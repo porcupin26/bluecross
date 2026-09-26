@@ -14,15 +14,40 @@ pub enum CaptureEvent {
     MouseScroll { dx: i32, dy: i32 },
 }
 
-/// Start input capture. Returns (event receiver, list of raw fds for grab/ungrab).
+/// A running input capture: one reader task per keyboard/mouse. Dropping it
+/// stops the readers and closes the devices (which also releases any grab).
+pub struct Capture {
+    fds: Vec<i32>,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Capture {
+    pub fn grab(&self) {
+        grab_devices(&self.fds);
+    }
+
+    pub fn ungrab(&self) {
+        ungrab_devices(&self.fds);
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+    }
+}
+
+/// Start input capture, sending events to `tx`.
 ///
 /// Each device is converted to an event stream and the grab fd is taken from the
 /// *live* stream object, which owns the fd for as long as its reader task runs.
 pub fn start_capture(
+    tx: mpsc::Sender<CaptureEvent>,
     screen_width: i32,
     screen_height: i32,
-) -> anyhow::Result<(mpsc::Receiver<CaptureEvent>, Vec<i32>)> {
-    let (tx, rx) = mpsc::channel(2048);
+) -> anyhow::Result<Capture> {
     let devices = discover_devices()?;
 
     log::info!(
@@ -32,7 +57,8 @@ pub fn start_capture(
         screen_height,
     );
 
-    let mut raw_fds = Vec::with_capacity(devices.len());
+    let mut fds = Vec::with_capacity(devices.len());
+    let mut tasks = Vec::with_capacity(devices.len());
     for device in devices {
         let stream = match device.into_event_stream() {
             Ok(s) => s,
@@ -41,16 +67,16 @@ pub fn start_capture(
                 continue;
             }
         };
-        raw_fds.push(stream.device().as_raw_fd());
+        fds.push(stream.device().as_raw_fd());
         let tx = tx.clone();
-        tokio::spawn(async move {
+        tasks.push(tokio::spawn(async move {
             if let Err(e) = read_device_events(stream, tx).await {
                 log::error!("Device reader error: {}", e);
             }
-        });
+        }));
     }
 
-    Ok((rx, raw_fds))
+    Ok(Capture { fds, tasks })
 }
 
 fn discover_devices() -> anyhow::Result<Vec<Device>> {
@@ -187,7 +213,7 @@ async fn read_device_events(
     Ok(())
 }
 
-pub fn grab_devices(fds: &[i32]) {
+fn grab_devices(fds: &[i32]) {
     for &fd in fds {
         unsafe {
             libc::ioctl(fd, EVIOCGRAB as libc::Ioctl, 1 as libc::c_int);
@@ -195,7 +221,7 @@ pub fn grab_devices(fds: &[i32]) {
     }
 }
 
-pub fn ungrab_devices(fds: &[i32]) {
+fn ungrab_devices(fds: &[i32]) {
     for &fd in fds {
         unsafe {
             libc::ioctl(fd, EVIOCGRAB as libc::Ioctl, 0 as libc::c_int);

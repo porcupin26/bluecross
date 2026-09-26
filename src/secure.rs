@@ -74,9 +74,23 @@ pub async fn client_handshake(
     let n = hs.write_message(&[], &mut buf)?;
     write_hs(&mut write_half, &buf[..n]).await?;
     // <- e, ee
-    let msg = read_hs(&mut read_half).await?;
+    // A server with a different PSK fails to decrypt our first message and just
+    // closes the connection, so an EOF here almost always means a PSK mismatch.
+    let msg = read_hs(&mut read_half).await.map_err(|e| {
+        anyhow::anyhow!(
+            "handshake rejected by server ({}) - PSK mismatch? \
+             Check that 'psk' is identical on server and client",
+            e
+        )
+    })?;
     let mut scratch = vec![0u8; MAX_NOISE_MSG];
-    hs.read_message(&msg, &mut scratch)?;
+    hs.read_message(&msg, &mut scratch).map_err(|e| {
+        anyhow::anyhow!(
+            "handshake failed to authenticate ({}) - PSK mismatch? \
+             Check that 'psk' is identical on server and client",
+            e
+        )
+    })?;
 
     let session: Session = Arc::new(Mutex::new(hs.into_transport_mode()?));
     Ok((

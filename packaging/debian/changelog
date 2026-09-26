@@ -1,3 +1,20 @@
+bluecross (0.3.1-1) unstable; urgency=medium
+
+  * Server is dormant until a client connects: input devices and the
+    clipboard watcher are opened on the first client and released when the
+    last one disconnects.
+  * Client reconnects in-process with backoff (1s to 30s) and creates its
+    virtual keyboard/mouse only after the server accepts it, keeping them
+    across reconnects. A failing client no longer churns input devices.
+  * Held keys/buttons are released when the client loses its connection.
+  * Fix a reconnecting client being unregistered by its own stale connection.
+  * Clear "PSK mismatch?" error when the server rejects the handshake.
+  * Reject the example placeholder PSKs; config errors exit with status 78
+    and systemd units no longer restart on them.
+  * systemd units back off restarts (3s up to 5min) on repeated failures.
+
+ -- Porcupin <porcupin26@proton.me>  Sat, 26 Sep 2026 00:00:00 +0000
+
 bluecross (0.3.0-1) unstable; urgency=medium
 
   * Remote desktop: new portal capture backend (xdg-desktop-portal ScreenCast

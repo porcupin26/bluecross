@@ -1,5 +1,5 @@
 Name:           bluecross
-Version:        0.3.0
+Version:        0.3.1
 Release:        1%{?dist}
 Summary:        Share keyboard, mouse and clipboard across Wayland computers
 
@@ -137,6 +137,12 @@ udevadm control --reload-rules || :
 %{_datadir}/%{name}/
 
 %changelog
+* Sat Sep 26 2026 Porcupin <porcupin26@proton.me> - 0.3.1-1
+- Server stays dormant (no input capture) until a client connects
+- Client reconnects with backoff and creates virtual devices only after the
+  server accepts it; clear PSK-mismatch error; placeholder PSKs rejected
+- Config errors exit 78 and are not restarted; units back off restarts
+
 * Mon Jul 14 2026 Porcupin <porcupin26@proton.me> - 0.3.0-1
 - Portal capture backend (xdg-desktop-portal ScreenCast + PipeWire) so GNOME
   can host an rd-server; auto-selected, with one-time remembered consent

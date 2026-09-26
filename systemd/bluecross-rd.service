@@ -3,12 +3,22 @@ Description=BlueCross Remote Desktop Server - Wayland screen sharing
 Documentation=https://github.com/porcupin26/bluecross
 After=network.target graphical-session.target
 PartOf=graphical-session.target
+# Restarts back off (see RestartSteps below), so never give up entirely.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 ExecStart=/usr/bin/bluecross rd-server -f -c %h/.config/bluecross/bluecross.json
 Restart=always
+# Back off from 3s to 5min on repeated failures so a persistent problem does not
+# restart the service every few seconds forever (systemd >= 254; older versions
+# ignore these two keys and keep the fixed 3s delay).
 RestartSec=3
+RestartSteps=10
+RestartMaxDelaySec=300
+# Exit status 78 (EX_CONFIG) means the config is invalid: fix it, then
+# `systemctl --user restart` the service.
+RestartPreventExitStatus=78
 
 # Wayland-only. Screen capture REQUIRES access to the compositor, so the user
 # session manager must export WAYLAND_DISPLAY and XDG_RUNTIME_DIR into user

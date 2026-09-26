@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,7 +19,12 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// messages dropped rather than stalling the whole server event loop.
 const CLIENT_QUEUE: usize = 1024;
 
+/// Distinguishes successive connections from the same client name, so a stale
+/// connection's disconnect cannot unregister the one that replaced it.
+static NEXT_CONN_ID: AtomicU64 = AtomicU64::new(1);
+
 struct ClientInfo {
+    conn_id: u64,
     position: ScreenPosition,
     screen_width: i32,
     screen_height: i32,
@@ -30,6 +36,7 @@ enum ServerEvent {
     Input(CaptureEvent),
     NewClient {
         name: String,
+        conn_id: u64,
         position: ScreenPosition,
         screen_width: i32,
         screen_height: i32,
@@ -39,7 +46,10 @@ enum ServerEvent {
         name: String,
         msg: Message,
     },
-    ClientDisconnected(String),
+    ClientDisconnected {
+        name: String,
+        conn_id: u64,
+    },
     ClipboardChanged(String),
 }
 
@@ -47,7 +57,12 @@ struct Server {
     config: ServerConfig,
     clients: HashMap<String, ClientInfo>,
     active_client: Option<String>,
-    device_fds: Vec<i32>,
+    /// Input capture and clipboard watching run only while at least one client
+    /// is connected; with no clients the server is dormant.
+    capture: Option<input_capture::Capture>,
+    capture_tx: mpsc::Sender<CaptureEvent>,
+    clipboard_task: Option<tokio::task::JoinHandle<()>>,
+    clipboard_tx: mpsc::Sender<String>,
     grabbed: bool,
     mouse_x: i32,
     mouse_y: i32,
@@ -59,14 +74,22 @@ struct Server {
 }
 
 impl Server {
-    fn new(config: ServerConfig, clipboard: ClipboardManager) -> Self {
+    fn new(
+        config: ServerConfig,
+        clipboard: ClipboardManager,
+        capture_tx: mpsc::Sender<CaptureEvent>,
+        clipboard_tx: mpsc::Sender<String>,
+    ) -> Self {
         let mx = config.screen_width / 2;
         let my = config.screen_height / 2;
         Self {
             config,
             clients: HashMap::new(),
             active_client: None,
-            device_fds: Vec::new(),
+            capture: None,
+            capture_tx,
+            clipboard_task: None,
+            clipboard_tx,
             grabbed: false,
             mouse_x: mx,
             mouse_y: my,
@@ -80,15 +103,53 @@ impl Server {
 
     fn grab_devices(&mut self) {
         if !self.grabbed {
-            input_capture::grab_devices(&self.device_fds);
+            if let Some(capture) = &self.capture {
+                capture.grab();
+            }
             self.grabbed = true;
         }
     }
 
     fn ungrab_devices(&mut self) {
         if self.grabbed {
-            input_capture::ungrab_devices(&self.device_fds);
+            if let Some(capture) = &self.capture {
+                capture.ungrab();
+            }
             self.grabbed = false;
+        }
+    }
+
+    /// Start input capture and clipboard watching (first client connected).
+    fn wake(&mut self) {
+        if self.capture.is_none() {
+            log::info!("Client connected; starting input capture");
+            match input_capture::start_capture(
+                self.capture_tx.clone(),
+                self.config.screen_width,
+                self.config.screen_height,
+            ) {
+                Ok(capture) => self.capture = Some(capture),
+                Err(e) => log::error!("Failed to start input capture: {:#}", e),
+            }
+            self.center_cursor();
+        }
+        if self.config.clipboard_sharing && self.clipboard_task.is_none() {
+            let monitor = self.clipboard.clone();
+            let tx = self.clipboard_tx.clone();
+            self.clipboard_task = Some(tokio::spawn(async move {
+                monitor.monitor(tx).await;
+            }));
+        }
+    }
+
+    /// Stop input capture and clipboard watching (no clients left).
+    fn sleep(&mut self) {
+        self.ungrab_devices();
+        if self.capture.take().is_some() {
+            log::info!("No clients connected; input capture stopped");
+        }
+        if let Some(task) = self.clipboard_task.take() {
+            task.abort();
         }
     }
 
@@ -274,10 +335,17 @@ impl Server {
         }
     }
 
-    fn handle_client_disconnect(&mut self, client_name: &str) {
+    fn handle_client_disconnect(&mut self, client_name: &str, conn_id: u64) {
+        // Ignore a stale connection whose name was re-registered by a newer one.
+        if self.clients.get(client_name).map(|c| c.conn_id) != Some(conn_id) {
+            return;
+        }
         self.clients.remove(client_name);
         self.deactivate(client_name);
         log::info!("Client '{}' disconnected", client_name);
+        if self.clients.is_empty() {
+            self.sleep();
+        }
     }
 
     fn broadcast_clipboard(&mut self, content: &str) {
@@ -311,6 +379,7 @@ fn spawn_client_writer(
     mut rx: mpsc::Receiver<Message>,
     event_tx: mpsc::Sender<ServerEvent>,
     name: String,
+    conn_id: u64,
 ) {
     tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
@@ -318,7 +387,9 @@ fn spawn_client_writer(
                 break;
             }
         }
-        let _ = event_tx.send(ServerEvent::ClientDisconnected(name)).await;
+        let _ = event_tx
+            .send(ServerEvent::ClientDisconnected { name, conn_id })
+            .await;
     });
 }
 
@@ -400,11 +471,19 @@ async fn handle_new_connection(
 
     // Hand the writer to a dedicated task; the main loop only queues messages.
     let (cmd_tx, cmd_rx) = mpsc::channel::<Message>(CLIENT_QUEUE);
-    spawn_client_writer(writer, cmd_rx, event_tx.clone(), client_name.clone());
+    let conn_id = NEXT_CONN_ID.fetch_add(1, Ordering::Relaxed);
+    spawn_client_writer(
+        writer,
+        cmd_rx,
+        event_tx.clone(),
+        client_name.clone(),
+        conn_id,
+    );
 
     event_tx
         .send(ServerEvent::NewClient {
             name: client_name.clone(),
+            conn_id,
             position,
             screen_width,
             screen_height,
@@ -431,7 +510,9 @@ async fn handle_new_connection(
                     }
                 }
                 _ => {
-                    let _ = tx.send(ServerEvent::ClientDisconnected(name)).await;
+                    let _ = tx
+                        .send(ServerEvent::ClientDisconnected { name, conn_id })
+                        .await;
                     break;
                 }
             }
@@ -481,9 +562,8 @@ pub fn run(config_path: &str, foreground: bool, debug: bool) -> anyhow::Result<(
 async fn run_async(config: ServerConfig) -> anyhow::Result<()> {
     let (event_tx, mut event_rx) = mpsc::channel::<ServerEvent>(4096);
 
-    // Start input capture
-    let (mut capture_rx, device_fds) =
-        input_capture::start_capture(config.screen_width, config.screen_height)?;
+    // Input capture starts when the first client connects (see Server::wake).
+    let (capture_tx, mut capture_rx) = mpsc::channel::<CaptureEvent>(2048);
 
     // Forward capture events to server event channel
     let input_tx = event_tx.clone();
@@ -550,23 +630,18 @@ async fn run_async(config: ServerConfig) -> anyhow::Result<()> {
 
     // Shared clipboard manager: the same instance applies remote updates and
     // watches for local changes, so applied values are not echoed back out.
+    // Watching starts when the first client connects (see Server::wake).
     let clipboard = ClipboardManager::new();
-    if config.clipboard_sharing {
-        let clip_tx = event_tx.clone();
-        let monitor = clipboard.clone();
-        let (content_tx, mut content_rx) = mpsc::channel::<String>(32);
-        tokio::spawn(async move {
-            monitor.monitor(content_tx).await;
-        });
-        tokio::spawn(async move {
-            while let Some(content) = content_rx.recv().await {
-                let _ = clip_tx.send(ServerEvent::ClipboardChanged(content)).await;
-            }
-        });
-    }
+    let (content_tx, mut content_rx) = mpsc::channel::<String>(32);
+    let clip_tx = event_tx.clone();
+    tokio::spawn(async move {
+        while let Some(content) = content_rx.recv().await {
+            let _ = clip_tx.send(ServerEvent::ClipboardChanged(content)).await;
+        }
+    });
 
-    let mut server = Server::new(config, clipboard);
-    server.device_fds = device_fds;
+    let mut server = Server::new(config, clipboard, capture_tx, content_tx);
+    log::info!("Waiting for a client; input capture starts when one connects");
 
     // Handle shutdown signals
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -577,20 +652,22 @@ async fn run_async(config: ServerConfig) -> anyhow::Result<()> {
             Some(event) = event_rx.recv() => {
                 match event {
                     ServerEvent::Input(ev) => server.handle_input(ev),
-                    ServerEvent::NewClient { name, position, screen_width, screen_height, tx } => {
+                    ServerEvent::NewClient { name, conn_id, position, screen_width, screen_height, tx } => {
                         server.clients.insert(name.clone(), ClientInfo {
+                            conn_id,
                             position,
                             screen_width,
                             screen_height,
                             tx,
                         });
                         log::info!("Client '{}' registered", name);
+                        server.wake();
                     }
                     ServerEvent::ClientMessage { name, msg } => {
                         server.handle_client_message(&name, msg).await;
                     }
-                    ServerEvent::ClientDisconnected(name) => {
-                        server.handle_client_disconnect(&name);
+                    ServerEvent::ClientDisconnected { name, conn_id } => {
+                        server.handle_client_disconnect(&name, conn_id);
                     }
                     ServerEvent::ClipboardChanged(content) => {
                         server.broadcast_clipboard(&content);
@@ -608,6 +685,6 @@ async fn run_async(config: ServerConfig) -> anyhow::Result<()> {
         }
     }
 
-    server.ungrab_devices();
+    server.sleep();
     Ok(())
 }

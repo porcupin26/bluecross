@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use evdev::uinput::VirtualDeviceBuilder;
 use evdev::{
     AbsInfo, AbsoluteAxisType, AttributeSet, EventType, InputEvent, Key, RelativeAxisType,
@@ -7,6 +9,10 @@ use evdev::{
 pub struct InputInjector {
     keyboard: Option<evdev::uinput::VirtualDevice>,
     mouse: Option<evdev::uinput::VirtualDevice>,
+    /// Keys/buttons currently held down, so they can be released if the
+    /// connection drops mid-press while the devices stay alive.
+    pressed_keys: HashSet<u16>,
+    pressed_buttons: HashSet<u16>,
 }
 
 impl InputInjector {
@@ -14,6 +20,8 @@ impl InputInjector {
         Self {
             keyboard: None,
             mouse: None,
+            pressed_keys: HashSet::new(),
+            pressed_buttons: HashSet::new(),
         }
     }
 
@@ -66,6 +74,7 @@ impl InputInjector {
     }
 
     pub fn inject_key(&mut self, code: u16, value: i32) {
+        track(&mut self.pressed_keys, code, value);
         if let Some(ref mut kb) = self.keyboard {
             let events = [
                 InputEvent::new(EventType::KEY, code, value),
@@ -100,6 +109,7 @@ impl InputInjector {
     }
 
     pub fn inject_mouse_button(&mut self, button: u16, value: i32) {
+        track(&mut self.pressed_buttons, button, value);
         if let Some(ref mut mouse) = self.mouse {
             let events = [
                 InputEvent::new(EventType::KEY, button, value),
@@ -133,9 +143,29 @@ impl InputInjector {
         }
     }
 
+    /// Release every key and button still held down.
+    pub fn release_all(&mut self) {
+        for code in std::mem::take(&mut self.pressed_keys) {
+            self.inject_key(code, 0);
+        }
+        for button in std::mem::take(&mut self.pressed_buttons) {
+            self.inject_mouse_button(button, 0);
+        }
+    }
+
     pub fn close(&mut self) {
+        self.release_all();
         self.keyboard = None;
         self.mouse = None;
+    }
+}
+
+/// Update a held-down set from an EV_KEY value (0 = release, 1 = press, 2 = repeat).
+fn track(pressed: &mut HashSet<u16>, code: u16, value: i32) {
+    if value == 0 {
+        pressed.remove(&code);
+    } else {
+        pressed.insert(code);
     }
 }
 

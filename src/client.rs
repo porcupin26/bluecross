@@ -212,10 +212,128 @@ pub fn run(config_path: &str, foreground: bool, debug: bool) -> anyhow::Result<(
     result
 }
 
-async fn run_async(config: ClientConfig) -> anyhow::Result<()> {
-    let mut injector = InputInjector::new();
-    injector.setup()?;
+/// Reconnect backoff bounds. The delay doubles after each failed attempt and
+/// resets once the server accepts the handshake.
+const RECONNECT_MIN: Duration = Duration::from_secs(1);
+const RECONNECT_MAX: Duration = Duration::from_secs(30);
 
+/// Aborts a spawned task when dropped, so per-connection tasks never outlive
+/// their session (including when the session future is cancelled).
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Process-lifetime resources, created lazily after the first successful
+/// handshake and kept across reconnects. Creating the uinput devices only then
+/// means a client that can never connect (wrong host, PSK mismatch) does not
+/// add and remove virtual input devices on every attempt, which makes
+/// compositors rescan their devices.
+struct ClientResources {
+    injector: InputInjector,
+    clipboard: ClipboardManager,
+    clip_rx: mpsc::Receiver<String>,
+}
+
+impl ClientResources {
+    fn new(config: &ClientConfig) -> anyhow::Result<Self> {
+        let mut injector = InputInjector::new();
+        injector.setup()?;
+
+        // Shared clipboard manager (apply remote + watch local without echo loop).
+        let clipboard = ClipboardManager::new();
+        let (clip_tx, clip_rx) = mpsc::channel::<String>(32);
+        if config.clipboard_sharing {
+            let monitor = clipboard.clone();
+            tokio::spawn(async move {
+                monitor.monitor(clip_tx).await;
+            });
+        }
+
+        Ok(Self {
+            injector,
+            clipboard,
+            clip_rx,
+        })
+    }
+}
+
+async fn run_async(config: ClientConfig) -> anyhow::Result<()> {
+    // Handle shutdown signals
+    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+
+    let mut resources: Option<ClientResources> = None;
+    let mut backoff = RECONNECT_MIN;
+
+    let result = loop {
+        let session = tokio::select! {
+            r = run_session(&config, &mut resources, &mut backoff) => r,
+            _ = sigterm.recv() => {
+                log::info!("Received SIGTERM, shutting down");
+                break Ok(());
+            }
+            _ = sigint.recv() => {
+                log::info!("Received SIGINT, shutting down");
+                break Ok(());
+            }
+        };
+
+        // Never leave keys or buttons stuck down while we are disconnected.
+        if let Some(res) = resources.as_mut() {
+            res.injector.release_all();
+        }
+
+        match session {
+            Ok(()) => log::warn!("Connection lost"),
+            // Could not create the virtual devices: retrying will not help.
+            Err(e) if e.is::<SetupError>() => break Err(e),
+            Err(e) => log::warn!("Connection failed: {:#}", e),
+        }
+
+        log::info!("Reconnecting in {}s", backoff.as_secs());
+        tokio::select! {
+            _ = tokio::time::sleep(backoff) => {}
+            _ = sigterm.recv() => {
+                log::info!("Received SIGTERM, shutting down");
+                break Ok(());
+            }
+            _ = sigint.recv() => {
+                log::info!("Received SIGINT, shutting down");
+                break Ok(());
+            }
+        }
+        backoff = (backoff * 2).min(RECONNECT_MAX);
+    };
+
+    if let Some(mut res) = resources {
+        res.injector.close();
+    }
+    result
+}
+
+/// Failure to create the virtual input devices (e.g. no /dev/uinput access).
+#[derive(Debug)]
+struct SetupError(anyhow::Error);
+
+impl std::fmt::Display for SetupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "failed to create virtual input devices: {:#}", self.0)
+    }
+}
+
+impl std::error::Error for SetupError {}
+
+/// Connect, authenticate and relay input. Returns `Ok` when an established
+/// connection is closed by the peer, `Err` if connecting or relaying failed.
+async fn run_session(
+    config: &ClientConfig,
+    resources: &mut Option<ClientResources>,
+    backoff: &mut Duration,
+) -> anyhow::Result<()> {
     log::info!(
         "Connecting to server at {}:{}",
         config.server_host,
@@ -257,6 +375,7 @@ async fn run_async(config: ClientConfig) -> anyhow::Result<()> {
     if msg.msg_type != MessageType::HandshakeAck {
         anyhow::bail!("Handshake failed");
     }
+    *backoff = RECONNECT_MIN;
 
     let mut state = ClientState::new(config.clone());
     state.position = msg
@@ -300,20 +419,19 @@ async fn run_async(config: ClientConfig) -> anyhow::Result<()> {
     );
     log::info!("Waiting for input...");
 
-    // Shared clipboard manager (apply remote + watch local without echo loop).
-    let clipboard = ClipboardManager::new();
-    let (clip_tx, mut clip_rx) = mpsc::channel::<String>(32);
-    if config.clipboard_sharing {
-        let monitor = clipboard.clone();
-        tokio::spawn(async move {
-            monitor.monitor(clip_tx).await;
-        });
+    if resources.is_none() {
+        *resources = Some(ClientResources::new(config).map_err(SetupError)?);
     }
+    let ClientResources {
+        injector,
+        clipboard,
+        clip_rx,
+    } = resources.as_mut().expect("resources initialized above");
 
     // Reader task: decode messages and forward them over a channel. Using a
     // channel keeps the main select! loop cancel-safe (receive() is not).
     let (msg_tx, mut msg_rx) = mpsc::channel::<Message>(4096);
-    tokio::spawn(async move {
+    let _reader_task = AbortOnDrop(tokio::spawn(async move {
         // On EOF or error, returning drops msg_tx, which signals the main loop.
         while let Ok(Some(msg)) = reader.receive().await {
             if msg_tx.send(msg).await.is_err() {
@@ -325,11 +443,7 @@ async fn run_async(config: ClientConfig) -> anyhow::Result<()> {
                 }
             }
         }
-    });
-
-    // Handle shutdown signals
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    }));
 
     // Periodic application-level heartbeat keeps NAT/middlebox state alive.
     let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
@@ -342,14 +456,13 @@ async fn run_async(config: ClientConfig) -> anyhow::Result<()> {
             }
             maybe_msg = msg_rx.recv() => {
                 let Some(first) = maybe_msg else {
-                    log::warn!("Connection lost");
-                    break;
+                    return Ok(());
                 };
                 // Process this message plus any already queued, coalescing motion.
                 let (mut total_dx, mut total_dy) =
-                    apply_message(&first, &mut state, &mut injector, &clipboard).await;
+                    apply_message(&first, &mut state, injector, clipboard).await;
                 while let Ok(m) = msg_rx.try_recv() {
-                    let (dx, dy) = apply_message(&m, &mut state, &mut injector, &clipboard).await;
+                    let (dx, dy) = apply_message(&m, &mut state, injector, clipboard).await;
                     total_dx += dx;
                     total_dy += dy;
                 }
@@ -372,17 +485,6 @@ async fn run_async(config: ClientConfig) -> anyhow::Result<()> {
                 writer.send(&Message::clipboard_data(&content)).await?;
                 writer.flush().await?;
             }
-            _ = sigterm.recv() => {
-                log::info!("Received SIGTERM, shutting down");
-                break;
-            }
-            _ = sigint.recv() => {
-                log::info!("Received SIGINT, shutting down");
-                break;
-            }
         }
     }
-
-    injector.close();
-    Ok(())
 }

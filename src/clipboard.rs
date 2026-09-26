@@ -72,7 +72,8 @@ impl ClipboardManager {
     }
 
     /// Watch for local clipboard changes, sending new content to `tx`.
-    /// Spawn this as a task; it runs until the channel closes or the watcher dies.
+    /// Spawn this as a task; it runs until the channel closes, the watcher dies,
+    /// or the task is aborted.
     pub async fn monitor(self, tx: mpsc::Sender<String>) {
         {
             let initial = self.get_clipboard().await;
@@ -108,6 +109,9 @@ impl ClipboardManager {
     async fn monitor_wayland(&self, tx: &mpsc::Sender<String>) -> anyhow::Result<()> {
         let mut child = tokio::process::Command::new("wl-paste")
             .args(["--watch", "cat"])
+            // The monitor task may be aborted (server going dormant); do not
+            // leave the watcher process behind.
+            .kill_on_drop(true)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .stdin(std::process::Stdio::null())

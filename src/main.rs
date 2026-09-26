@@ -95,7 +95,21 @@ struct LegacyArgs {
     debug: bool,
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() {
+    if let Err(e) = run_cli() {
+        // Same output as returning the error from main, but config errors get a
+        // distinct exit code so systemd does not restart-loop on them.
+        eprintln!("Error: {:?}", e);
+        let code = if e.is::<config::ConfigError>() {
+            config::EX_CONFIG
+        } else {
+            1
+        };
+        std::process::exit(code);
+    }
+}
+
+fn run_cli() -> anyhow::Result<()> {
     let exe = std::env::args().next().unwrap_or_default();
     let exe_name = Path::new(&exe)
         .file_name()

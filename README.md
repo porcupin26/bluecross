@@ -125,8 +125,10 @@ server and every client must use the **same** value. Generate one with:
 head -c 32 /dev/urandom | base64
 ```
 
-A wrong or missing key means the encrypted handshake fails and no input or
-clipboard data is exchanged.
+The example placeholders (`CHANGE-ME-...` in the shipped `bluecross.json`,
+`REPLACE-with-...` below) are rejected. A wrong key means the encrypted handshake
+fails and no input or clipboard data is exchanged; clients then report
+`handshake rejected by server ... PSK mismatch?`.
 
 ### Options
 
@@ -256,8 +258,15 @@ systemctl --user enable --now bluecross-server   # or bluecross-client / bluecro
 journalctl --user -u bluecross-server -f
 ```
 
-Units use `Restart=always`, and **upgrading the `.deb`/`.rpm` automatically
-restarts any running BlueCross service** with the new binary. To start at boot
+Units use `Restart=always` with a backoff (3s growing to 5min on repeated
+failures, systemd ≥ 254), and **upgrading the `.deb`/`.rpm` automatically
+restarts any running BlueCross service** with the new binary. An invalid config
+exits with status 78 and is not restarted: fix it, then
+`systemctl --user restart` the unit. The client itself keeps retrying a lost or
+failed connection (backing off from 1s to 30s) and only creates its virtual
+keyboard/mouse once a server has accepted it. The server stays dormant until a client
+connects: it only opens the local keyboards/mice (and starts watching the
+clipboard) while at least one client is connected. To start at boot
 without an interactive login: `sudo loginctl enable-linger $USER`.
 
 ### Control utility (daemon mode without systemd)
@@ -286,6 +295,11 @@ Backward-compatible symlinks `bluecross-server`, `bluecross-client` and
 **Won't start — "no 'psk' configured":** set the same `psk` (≥ 16 chars) in both
 the server and client config.
 
+**Client logs "handshake rejected by server ... PSK mismatch?":** the client's
+`psk` differs from the server's (the server logs `decrypt error`). Also check
+that the client's `server_host`/`server_port` point at the intended server and
+not at the local machine.
+
 **"Permission denied":** ensure your user is in the `input` group and you've
 logged out/in; for the client, confirm the `/dev/uinput` udev rule is active.
 
@@ -305,5 +319,6 @@ token is issued. If it keeps prompting, delete
 `~/.local/state/bluecross/portal-restore-token` and approve once more.
 
 **rd-client window shows nothing:** the first frame only arrives after the
-secure handshake; a wrong `psk` fails silently on the viewer side — check
-`bluecross ctl logs rd-server` on the host.
+secure handshake; a wrong `psk` makes the viewer report
+`handshake rejected by server ... PSK mismatch?` (the rd-server logs
+`decrypt error`).
