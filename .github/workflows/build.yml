@@ -20,7 +20,7 @@ jobs:
     name: Build, lint and test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -76,7 +76,7 @@ jobs:
           apt-get update
           apt-get install -y build-essential curl debhelper devscripts fakeroot git ca-certificates libpipewire-0.3-dev libclang-dev clang pkg-config
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         run: |
@@ -121,7 +121,7 @@ jobs:
       - name: Install tools
         run: dnf install -y git rpm-build rpmdevtools gcc util-linux pipewire-devel clang-devel pkgconf-pkg-config
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         run: |

@@ -39,7 +39,7 @@ jobs:
     needs: version
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -87,7 +87,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y build-essential curl debhelper devscripts fakeroot git ca-certificates libpipewire-0.3-dev libclang-dev clang pkg-config
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
@@ -134,7 +134,7 @@ jobs:
     steps:
       - name: Install tools
         run: dnf install -y git rpm-build rpmdevtools gcc util-linux pipewire-devel clang-devel pkgconf-pkg-config
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install Rust toolchain
         run: |
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
