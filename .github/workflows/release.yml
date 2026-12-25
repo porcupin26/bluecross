@@ -62,7 +62,7 @@ jobs:
           cp -r systemd "$STAGE/"
           cp packaging/udev/99-bluecross-uinput.rules "$STAGE/"
           tar -czf "dist/${STAGE}.tar.gz" "$STAGE"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: static
           path: dist/*
@@ -116,7 +116,7 @@ jobs:
             mv "$f" "dist/${base}_${{ matrix.codename }}.deb"
           done
           ls -la dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deb-${{ matrix.codename }}
           path: dist/*.deb
@@ -152,7 +152,7 @@ jobs:
           cp packaging/rpm/bluecross.spec ~/rpmbuild/SPECS/
           rpmbuild -bb ~/rpmbuild/SPECS/bluecross.spec
           mkdir -p dist && cp ~/rpmbuild/RPMS/*/*.rpm dist/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: rpm-fedora${{ matrix.version_id }}
           path: dist/*.rpm
