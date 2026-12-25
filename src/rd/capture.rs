@@ -303,14 +303,14 @@ fn extract_pixels(slot: &ShmSlot, y_invert: bool) -> Vec<u8> {
         if src_bpp == BPP {
             d.copy_from_slice(&s[..row_bytes]);
         } else {
-            for (dst_px, src_px) in d.chunks_exact_mut(BPP).zip(s.chunks_exact(src_bpp)) {
+            for (dst_px, src_px) in d.as_chunks_mut::<BPP>().0.iter_mut().zip(s.chunks_exact(src_bpp)) {
                 dst_px[..3].copy_from_slice(&src_px[..3]);
                 dst_px[3] = 0;
             }
         }
     }
     if needs_rb_swap(slot.format) {
-        for px in out.chunks_exact_mut(BPP) {
+        for px in out.as_chunks_mut::<BPP>().0 {
             px.swap(0, 2);
         }
     }
