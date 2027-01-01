@@ -8,7 +8,7 @@ repository = "https://github.com/porcupin26/bluecross"
 
 [dependencies]
 tokio = { version = "1", features = ["full"] }
-evdev = { version = "0.12", features = ["tokio"] }
+evdev = { version = "0.13", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 clap = { version = "4", features = ["derive"] }
